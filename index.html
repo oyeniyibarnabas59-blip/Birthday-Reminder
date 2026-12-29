@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f3f1fb">
+<title>Birthday Reminder</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#f3f1fb;--card:#fff;--ink:#251b46;--mute:#655e80;--pop:#c22f6b;--onpop:#fff;--line:#d9d4ee;--soft:#f9f7fd}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#19132e;--card:#251d42;--ink:#f1eefc;--mute:#b3abcf;--pop:#ff85b3;--onpop:#2a0a18;--line:#40366a;--soft:#211a39}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Bricolage Grotesque",system-ui,sans-serif}
+main{max-width:34rem;margin:auto;padding:clamp(1rem,5vw,2rem) 1rem 3rem}
+header{margin:1rem 0 1.5rem}
+.eyebrow{color:var(--pop);font-weight:800;text-transform:uppercase;letter-spacing:.12em;font-size:.75rem}
+h1{font-size:clamp(2rem,8vw,2.7rem);line-height:1.04;margin:.35rem 0 .5rem;font-weight:800;letter-spacing:-.04em}
+p{color:var(--mute)}
+.sub{margin:.3rem 0 0}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:1rem;padding:1rem;margin:1rem 0;box-shadow:0 8px 30px #251b460a}
+button{font:inherit;font-weight:600;border-radius:.65rem;padding:.65rem .9rem;border:1px solid var(--line);background:var(--soft);color:var(--ink);cursor:pointer}
+button:disabled{opacity:.55;cursor:wait}
+.primary{background:var(--pop);border-color:var(--pop);color:var(--onpop);width:100%;margin-top:.9rem}
+.secondary{background:transparent}
+label{display:block;font-weight:600;margin:.65rem 0 .25rem}
+input{width:100%;font:inherit;padding:.7rem .75rem;border:1px solid var(--line);border-radius:.65rem;background:var(--card);color:var(--ink)}
+input:focus-visible,button:focus-visible{outline:3px solid var(--pop);outline-offset:2px}
+.toolbar{display:flex;align-items:center;justify-content:space-between;gap:.7rem}
+.toolbar h2{margin:0;font-size:1.25rem}
+#list{margin-top:.8rem}
+.person{background:var(--card);border:1px solid var(--line);border-radius:.9rem;padding:.9rem;margin-bottom:.7rem}
+.top{display:flex;gap:.8rem;align-items:center}
+.date{width:3.7rem;flex:none;text-align:center;border:2px solid var(--pop);border-top-width:.75rem;border-radius:.55rem;font-weight:800;font-size:1.35rem;line-height:1.1;padding:.2rem}
+.date small{display:block;font-size:.75rem}
+.who{min-width:0;overflow-wrap:anywhere;flex:1}
+.who b{font-size:1.12rem}
+.who div{color:var(--mute)}
+.acts{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:.75rem;font-size:.9rem}
+.acts button{padding:.45rem .7rem}
+.danger{color:#b42345}
+#msg{min-height:1.4em;margin:.5rem 0;color:var(--mute);font-size:.92rem}
+.empty{text-align:center;padding:1.2rem .5rem;color:var(--mute)}
+footer{font-size:.82rem;color:var(--mute);text-align:center;margin-top:1.4rem}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="eyebrow">A little reminder, a lot of love</div>
+  <h1>Birthday Reminder</h1>
+  <p class="sub">Keep the important dates close. Your birthdays are saved to your Google Calendar.</p>
+</header>
+<button class="primary" id="in" type="button">Sign in with Google</button>
+<p id="msg" role="status" aria-live="polite"></p>
+<section id="app" hidden>
+  <div class="panel">
+    <form id="f">
+      <h2 id="formTitle">Add a birthday</h2>
+      <label for="n">Name</label>
+      <input id="n" required maxlength="60" autocomplete="off" placeholder="e.g. Ada">
+      <label for="d">Date of birth</label>
+      <input id="d" type="date" required>
+      <button class="primary" id="save" type="submit">Save birthday</button>
+      <button class="secondary" id="cancel" type="button" hidden>Cancel editing</button>
+    </form>
+  </div>
+  <div class="toolbar"><h2>Coming up</h2><button class="secondary" id="refresh" type="button">Refresh</button></div>
+  <div id="list"></div>
+  <button class="secondary" id="out" type="button">Sign out</button>
+</section>
+<footer>Birthday details are stored in your Google Calendar, not on this page.</footer>
+</main>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script>
+'use strict';
+const CLIENT_ID = '105398971747-7bad4mo7jottsp9guua9s9iuc6pd637q.apps.googleusercontent.com';
+const API = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
+const SCOPE = 'https://www.googleapis.com/auth/calendar.events';
+const $ = id => document.getElementById(id);
+let token = null, tokenClient = null, people = [], editing = null;
+function say(message=''){ $('msg').textContent = message; }
+function setBusy(busy){ $('save').disabled = busy; $('refresh').disabled = busy; $('in').disabled = busy; }
+async function api(path, method='GET', body){
+  const response = await fetch(API + path,{method,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+  if(response.status===401){token=null;$('app').hidden=true;$('in').hidden=false;throw new Error('Your Google session has expired. Please sign in again.');}
+  if(response.status===403) throw new Error('Google Calendar access was denied. Check the permissions for this app.');
+  if(!response.ok){let detail='';try{const data=await response.json();detail=data.error?.message||'';}catch{}throw new Error(detail||`Google Calendar returned error ${response.status}.`);}
+  return response.status===204?null:response.json();
+}
+async function run(task){setBusy(true);say('Working…');try{await task();say('');}catch(error){say(error.message||'Something went wrong. Please try again.');}finally{setBusy(false);}}
+async function load(){
+  const all=[];let pageToken='';
+  do{const query=new URLSearchParams({privateExtendedProperty:'app=bday',maxResults:'250'});if(pageToken)query.set('pageToken',pageToken);const result=await api('?' + query.toString());all.push(...(result.items||[]));pageToken=result.nextPageToken||'';}while(pageToken);
+  people=all.filter(event=>event.status!=='cancelled'&&event.extendedProperties?.private?.app==='bday').map(event=>({id:event.id,...event.extendedProperties.private}));render();
+}
+function nextBirthday(dob){
+  const [,month,day]=dob.split('-').map(Number);const today=new Date();today.setHours(0,0,0,0);
+  for(let year=today.getFullYear();;year++){let date=new Date(year,month-1,day);if(date.getMonth()!==month-1)date=new Date(year,month,0);if(date>=today)return{date,days:Math.round((date-today)/86400000)};}
+}
+function eventFor(name,dob){
+  const date=nextBirthday(dob).date;const pad=number=>String(number).padStart(2,'0');const dateString=`${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}`;const timeZone=Intl.DateTimeFormat().resolvedOptions().timeZone||'Africa/Lagos';
+  return{summary:`${name}’s birthday`,start:{dateTime:`${dateString}T08:00:00`,timeZone},end:{dateTime:`${dateString}T08:30:00`,timeZone},recurrence:['RRULE:FREQ=YEARLY'],reminders:{useDefault:false,overrides:[{method:'popup',minutes:1440},{method:'popup',minutes:0}]},extendedProperties:{private:{app:'bday',name,dob}}};
+}
+function element(tag,className,content){const node=document.createElement(tag);if(className)node.className=className;if(content!==undefined)node.textContent=content;return node;}
+function resetForm(){editing=null;$('f').reset();$('formTitle').textContent='Add a birthday';$('save').textContent='Save birthday';$('cancel').hidden=true;}
+function render(){
+  const list=$('list');list.replaceChildren();if(!people.length){list.append(element('div','empty','No birthdays saved yet. Add the first one above.'));return;}
+  [...people].sort((a,b)=>nextBirthday(a.dob).days-nextBirthday(b.dob).days).forEach(person=>{
+    const upcoming=nextBirthday(person.dob);const card=element('article','person');const top=element('div','top');const date=element('div','date',String(upcoming.date.getDate()));date.prepend(element('small','',upcoming.date.toLocaleString('en',{month:'short'})));const who=element('div','who');who.append(element('b','',person.name));who.append(element('div','',upcoming.days===0?'Today':upcoming.days===1?'Tomorrow':`In ${upcoming.days} days`));top.append(date,who);
+    const actions=element('div','acts');const edit=element('button','','Edit');edit.type='button';edit.onclick=()=>{editing=person;$('n').value=person.name;$('d').value=person.dob;$('formTitle').textContent='Edit birthday';$('save').textContent='Save changes';$('cancel').hidden=false;$('n').focus();window.scrollTo({top:0,behavior:'smooth'});};
+    const remove=element('button','danger','Delete');remove.type='button';remove.onclick=async()=>{if(!window.confirm(`Delete ${person.name}’s birthday reminder from your Google Calendar?`))return;await run(async()=>{await api('/'+encodeURIComponent(person.id),'DELETE');if(editing?.id===person.id)resetForm();await load();});};
+    actions.append(edit,remove);card.append(top,actions);list.append(card);
+  });
+}
+$('in').addEventListener('click',()=>{
+  if(!window.google?.accounts?.oauth2){say('Google sign-in is still loading. Please try again in a moment.');return;}
+  tokenClient=tokenClient||google.accounts.oauth2.initTokenClient({client_id:CLIENT_ID,scope:SCOPE,callback:async response=>{
+    if(response.error||!response.access_token){say('Google sign-in was not completed. Please try again and grant Calendar access.');return;}
+    token=response.access_token;$('in').hidden=true;$('app').hidden=false;await run(load);
+  }});tokenClient.requestAccessToken();
+});
+$('f').addEventListener('submit',event=>{
+  event.preventDefault();const name=$('n').value.trim();const dob=$('d').value;if(!name||!dob)return;const birthDate=new Date(dob+'T00:00:00');const today=new Date();today.setHours(0,0,0,0);
+  if(Number.isNaN(birthDate.getTime())||birthDate>today){say('Please enter a valid date of birth that is not in the future.');return;}
+  run(async()=>{const payload=eventFor(name,dob);if(editing)await api('/'+encodeURIComponent(editing.id),'PATCH',payload);else await api('','POST',payload);resetForm();await load();});
+});
+$('cancel').addEventListener('click',resetForm);$('refresh').addEventListener('click',()=>run(load));
+$('out').addEventListener('click',()=>{if(token&&window.google?.accounts?.oauth2)google.accounts.oauth2.revoke(token,()=>{});token=null;people=[];resetForm();$('app').hidden=true;$('in').hidden=false;say('You have signed out.');});
+</script>
+</body>
+</html>
